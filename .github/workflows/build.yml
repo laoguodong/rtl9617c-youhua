@@ -233,6 +233,19 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+      - name: Index local QModem feed
+        run: |
+          cd "$CACHE_ROOT"
+          QDIR="package/custom/qmodem-feed"
+          if [ -d "$QDIR/application/qmodem" ]; then
+            echo "src-link qmodem-local $(pwd)/$QDIR" >> feeds.conf.default
+            ./scripts/feeds update qmodem-local
+            ./scripts/feeds install -a -p qmodem-local
+            echo "✅ QModem feed 已索引"
+          else
+            echo "::warning::QModem 源码不存在，跳过索引"
+          fi
+
       - name: Pull plugins (diy-part1.sh)
         run: |
           cd "$CACHE_ROOT"

@@ -72,4 +72,17 @@ done <<EOF
 $PLUGINS
 EOF
 
-echo "diy-part1.sh 完成（passwall / openclash 界面已拉取，核心不编译）"
+# ---- QModem：整个仓库作为 feed 拉取（多包子目录结构）----
+QMODEM_DIR="$PKG_DIR/qmodem-feed"
+if [ ! -d "$QMODEM_DIR/application/qmodem" ]; then
+  rm -rf "$QMODEM_DIR"
+  if git clone --depth 1 -b main https://github.com/FUjr/QModem.git "$QMODEM_DIR" >/dev/null 2>&1; then
+    echo "✅ qmodem feed -> $QMODEM_DIR"
+  else
+    echo "::warning::QModem 拉取失败，跳过"
+  fi
+else
+  echo "跳过 qmodem：已存在"
+fi
+
+echo "diy-part1.sh 完成（passwall / openclash 界面 + QModem feed）"
