@@ -27,7 +27,9 @@
    - `device`：选 `all` 一次编全部 4 款，或单独选一个机型；
    - `ignore_cache`：默认 `false`（用缓存加速），想强制全量重编选 `true`；
    - `upload_release`：默认 `true`，产物发到 Release。
-3. 跑完后到 **Releases** 下载对应机型的固件（固定 tag 滚动更新，取文件名时间戳最新的一份），或在本次 Actions 页面底部下载 Artifacts。
+3. 跑完后到 **Releases** 下载对应机型的固件，或在本次 Actions 页面底部下载 Artifacts。
+
+**Release 版本规则**：每次编译生成一条**独立 Release**（tag 带时间戳，如 `rtl9617c-youhua-pt1500-h10-20261207-1745`）。最新那条标记为**正式版**（醒目、带 Latest 标记），之前的历史版本自动转为**预发布**保留（灰色标记，仍可下载用于回退）。认准没有 "Pre-release" 标签的那条就是最新固件。
 
 另外：每周日 18:00（UTC+8）自动全量编一次；修改 `configs/`、`scripts/` 或 workflow 也会触发。
 
