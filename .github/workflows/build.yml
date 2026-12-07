@@ -399,8 +399,10 @@ jobs:
           ${{ env.UPLOAD_RELEASE == 'true' && steps.organize.outputs.status == 'success' }}
         run: |
           set -euo pipefail
-          TAG="rtl9617c-youhua-${{ matrix.key }}"
+          STAMP=$(date +%Y%m%d-%H%M)
+          TAG="rtl9617c-youhua-${{ matrix.key }}-${STAMP}"
           echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "mark_prefix=rtl9617c-youhua-${{ matrix.key }}" >> "$GITHUB_OUTPUT"
           {
             echo "## RTL9617C 友华固件 - ${{ matrix.name }}"
             echo ""
@@ -418,7 +420,7 @@ jobs:
             (cd "$FIRMWARE" && sha256sum * 2>/dev/null | grep -v sha256sums)
             echo '```'
             echo ""
-            echo "> 固定 tag 滚动发布，取文件名时间戳最新的一份刷机。"
+            echo "> 本条为最新正式版；历史版本已自动标记为预发布，保留可下载。"
           } > "$GITHUB_WORKSPACE/release.txt"
           echo "status=success" >> "$GITHUB_OUTPUT"
 
@@ -431,6 +433,14 @@ jobs:
           tag_name: ${{ steps.tag.outputs.release_tag }}
           body_path: release.txt
           make_latest: true
-          prerelease: true
+          prerelease: false
           fail_on_unmatched_files: false
           files: ${{ env.FIRMWARE }}/*
+
+      - name: Mark older releases as prerelease
+        if: ${{ steps.tag.outputs.status == 'success' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MARK_PREFIX: ${{ steps.tag.outputs.mark_prefix }}
+          KEEP_TAG: ${{ steps.tag.outputs.release_tag }}
+        run: bash scripts/mark-old-prerelease.sh
