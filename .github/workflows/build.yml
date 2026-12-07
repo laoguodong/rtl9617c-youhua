@@ -170,6 +170,15 @@ jobs:
           echo "safe_ref=${SAFE_REF}" >> "$GITHUB_OUTPUT"
           echo "commit=${COMMIT}" >> "$GITHUB_OUTPUT"
           echo "缓存键: ${KEY}"
+          # build_dir 缓存键：源码 commit + 机型 + 配置内容 hash（配置变则缓存自动失效）
+          CFG_HASH=$(cat "$GITHUB_WORKSPACE/configs/common.config" \
+            "$GITHUB_WORKSPACE/configs/${{ matrix.profile }}.config" \
+            "$GITHUB_WORKSPACE/scripts/diy-part1.sh" \
+            "$GITHUB_WORKSPACE/scripts/diy-part2.sh" 2>/dev/null | sha256sum | cut -c1-10)
+          BD_KEY="rtl9617c-${SOURCE_SLUG}-builddir-${SAFE_REF}-${COMMIT}-${{ matrix.key }}-${CFG_HASH}"
+          echo "builddir-key=${BD_KEY}" >> "$GITHUB_OUTPUT"
+          echo "builddir-restore=rtl9617c-${SOURCE_SLUG}-builddir-${SAFE_REF}-${{ matrix.key }}-" >> "$GITHUB_OUTPUT"
+          echo "build_dir 缓存键: ${BD_KEY}"
 
       - name: Restore build cache
         id: cache-restore
@@ -192,6 +201,15 @@ jobs:
           restore-keys: ${{ steps.cache-key.outputs.dl-restore }}
           path: ${{ env.CACHE_ROOT }}/dl
 
+      - name: Restore build_dir cache
+        id: builddir-restore
+        if: ${{ env.IGNORE_CACHE != 'true' }}
+        uses: actions/cache/restore@v4
+        with:
+          key: ${{ steps.cache-key.outputs.builddir-key }}
+          restore-keys: ${{ steps.cache-key.outputs.builddir-restore }}
+          path: ${{ env.CACHE_ROOT }}/build_dir
+
       - name: Prepare restored cache
         if: ${{ steps.cache-restore.outputs.cache-matched-key != '' }}
         run: |
@@ -199,6 +217,15 @@ jobs:
           mkdir -p tmp
           echo 1 > tmp/.build
           echo "缓存来源: ${{ steps.cache-restore.outputs.cache-matched-key }}"
+          # 仅当 build_dir 精确命中（源码 commit + 机型 + 配置 hash 全一致）时刷新编译戳；
+          # 部分命中或 miss 时让 make 自行判断，避免配置变化却沿用旧目标文件
+          if [ "${{ steps.builddir-restore.outputs.cache-hit }}" = "true" ]; then
+            echo "build_dir 精确命中：刷新 stamp 时间戳"
+            find build_dir -type f -name '.*built*' -print0 2>/dev/null | xargs -0 -r touch || true
+            find build_dir -type f -name '*.stamp' -print0 2>/dev/null | xargs -0 -r touch || true
+          else
+            echo "build_dir 未精确命中：由 make 依据源码与配置重新判断编译"
+          fi
 
       - name: Update & install feeds
         run: |
@@ -293,6 +320,8 @@ jobs:
           cd "$CACHE_ROOT"
           JOBS=$(awk -v p="$(nproc)" '/^MemAvailable:/{m=int($2/2097152)+1} END{print m<p?m:p}' /proc/meminfo)
           JOBS=$(( JOBS < 1 ? 1 : JOBS ))
+          export CCACHE_DIR="$PWD/.ccache"
+          export CCACHE_MAXSIZE=2G
           echo "开始编译 (${JOBS} 线程)，机型: ${{ matrix.profile }}"
           LOGDIR="$GITHUB_WORKSPACE/build-logs"
           mkdir -p "$LOGDIR"; : > "$LOGDIR/build.log"
@@ -355,6 +384,16 @@ jobs:
             ${{ env.CACHE_ROOT }}/.ccache
             ${{ env.CACHE_ROOT }}/staging_dir/host*
             ${{ env.CACHE_ROOT }}/staging_dir/tool*
+
+      - name: Save build_dir cache
+        if: >-
+          ${{ !cancelled() && steps.compile.outputs.status == 'success'
+              && steps.builddir-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          key: ${{ steps.cache-key.outputs.builddir-key }}
+          path: ${{ env.CACHE_ROOT }}/build_dir
 
       - name: Organize firmware
         id: organize
