@@ -206,6 +206,11 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+      - name: Pull plugins (diy-part1.sh)
+        run: |
+          cd "$CACHE_ROOT"
+          bash "$GITHUB_WORKSPACE/scripts/diy-part1.sh"
+
       - name: Load configuration
         env:
           PROFILE: ${{ matrix.profile }}
