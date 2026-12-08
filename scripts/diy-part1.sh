@@ -119,4 +119,19 @@ for p in mwan3-nft luci-app-mwan3-nft nikki-feed/nikki mihomo-meta easytier-feed
   fi
 done
 
+# ---------- 6. 修正 yq 包定义（避免 19MB 示例二进制混入固件） ----------
+# yq 的 module 根目录本身就是 main 包，但 examples/ 下还有另一个 main
+# （examples/library）。默认 GO_PKG/... 会把示例也编译出来，而
+# golang-build.sh 的 install_bin 用 `install $GO_BUILD_BIN_DIR/*`，
+# 于是 examples/library 也会被打进固件，白白多吃十几 MB。
+YQ_MK="feeds/packages/utils/yq/Makefile"
+if [ -f "$YQ_MK" ] && ! grep -q 'GO_PKG_BUILD_PKG:=github.com/mikefarah/yq/v4' "$YQ_MK"; then
+  sed -i '/^include \$(INCLUDE_DIR)\/package.mk/i\
+# 只编译 yq 主程序，不要 examples/library（会把示例二进制装进固件）\
+GO_PKG_BUILD_PKG:=github.com/mikefarah/yq/v4\n' "$YQ_MK"
+  echo "✅ yq: GO_PKG_BUILD_PKG 已收紧为单 main 包"
+else
+  echo "ℹ️ yq 包定义无需修改"
+fi
+
 echo "================ diy-part1.sh 完成 ================"
