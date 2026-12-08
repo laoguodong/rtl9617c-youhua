@@ -1,15 +1,15 @@
 #!/bin/bash
 # ================================================
-# diy-part1.sh —— 拉取可选 LuCI 插件到 package/custom
+# diy-part1.sh —— 拉取/清理编译所需的第三方包
 # 运行目录：上游源码根目录；时机：feeds install 之后、加载 .config 之前
 #
-# 本仓库固定拉取：
-#   luci-app-passwall  —— 只装 LuCI 界面，代理核心由用户自行下载
-#   luci-app-openclash —— 只装 LuCI 界面，clash 核心由用户自行下载
-#
-# ⚠ 拉进 package/custom 只是让包可被索引；还需要
-#   CONFIG_PACKAGE_<包名>=y 写进 configs/common.config 才会真正编译。
-#   PassWall 的核心开关在 common.config 里显式设为 n（见该文件说明）。
+# 本仓库固定动作：
+#   1. mwan3 nftables 版（dl12345 移植）→ package/custom/mwan3-nft
+#   2. luci-app-mwan3-nft（dl12345）     → package/custom/luci-app-mwan3-nft
+#   3. 移除 feeds 里的老 iptables 版 mwan3 与 luci-app-mwan3，避免包名冲突
+#   4. nikki / mihomo-meta / luci-app-nikki → package/custom/nikki-feed
+#   5. easytier-noweb / luci-app-easytier  → package/custom/easytier-feed
+#   6. 预置 files/ 覆盖层（组播拦截等）由 prepare-config.sh 复制
 # ================================================
 
 set -u
@@ -17,34 +17,38 @@ set -u
 PKG_DIR="package/custom"
 mkdir -p "$PKG_DIR"
 
-# name|repo|branch|subdir(可空)
-PLUGINS="
-luci-app-passwall|https://github.com/Openwrt-Passwall/openwrt-passwall|main|luci-app-passwall
-luci-app-openclash|https://github.com/vernesong/OpenClash|master|luci-app-openclash
-"
+echo "================ diy-part1.sh 开始 ================"
 
-clone() {
-  local url="$1" dir="$2" br="$3"
-  if [ -n "$br" ]; then
-    git clone --depth 1 -b "$br" "$url" "$dir" >/dev/null 2>&1
-  else
-    git clone --depth 1 "$url" "$dir" >/dev/null 2>&1
+# ---------- 0. 移除 feeds 中的老 iptables 版 mwan3 ----------
+# 关键：mwan3 包名在 nft 版与 iptables 版中同为 "mwan3"，
+# 只要老版还在 feeds 里，就会和 package/custom/mwan3-nft 抢同一个包名，
+# 编译时可能静默装成 iptables 版。
+for d in feeds/packages/net/mwan3 feeds/luci/applications/luci-app-mwan3; do
+  if [ -d "$d" ]; then
+    rm -rf "$d"
+    echo "✅ 已移除老 iptables 版：$d"
   fi
-}
+done
+for l in package/feeds/packages/mwan3 package/feeds/luci/luci-app-mwan3; do
+  [ -e "$l" ] && { rm -f "$l"; echo "✅ 已清理软链：$l"; }
+done
 
-add_plugin() {
+# 复查：feeds 里不能还有 mwan3 残留
+if find package/feeds -maxdepth 3 -name 'mwan3*' 2>/dev/null | grep -q .; then
+  echo "::warning::package/feeds 下仍有 mwan3 残留，检查："
+  find package/feeds -maxdepth 3 -name 'mwan3*' 2>/dev/null
+fi
+
+# ---------- 通用：克隆单包到 package/custom ----------
+clone_pkg() {
   local name="$1" url="$2" br="$3" sub="$4"
-
-  if find package -maxdepth 5 -type d -name "$name" 2>/dev/null | grep -q .; then
-    echo "跳过 $name：源码树已存在同名包"
-    return 0
-  fi
-
   local tmp src=""
   tmp="$(mktemp -d)/src"
-  if ! clone "$url" "$tmp" "$br"; then
-    echo "::warning::$name 拉取失败，跳过"
-    return 0
+
+  if [ -n "$br" ]; then
+    git clone --depth 1 -b "$br" "$url" "$tmp" >/dev/null 2>&1 || { echo "::warning::$name 拉取失败，跳过"; rm -rf "$(dirname "$tmp")"; return 0; }
+  else
+    git clone --depth 1 "$url" "$tmp" >/dev/null 2>&1 || { echo "::warning::$name 拉取失败，跳过"; rm -rf "$(dirname "$tmp")"; return 0; }
   fi
 
   if [ -n "$sub" ] && [ -f "$tmp/$sub/Makefile" ]; then
@@ -57,32 +61,62 @@ add_plugin() {
 
   if [ -z "$src" ]; then
     echo "::warning::$name 未找到 Makefile，跳过"
+    rm -rf "$(dirname "$tmp")"
     return 0
   fi
 
   rm -rf "$PKG_DIR/$name"
   cp -r "$src" "$PKG_DIR/$name"
+  rm -rf "$PKG_DIR/$name/.git"
   echo "✅ $name -> $PKG_DIR/$name"
+  rm -rf "$(dirname "$tmp")"
 }
 
-while IFS='|' read -r name url br sub; do
-  [ -z "$name" ] && continue
-  add_plugin "$name" "$url" "$br" "$sub"
-done <<EOF
-$PLUGINS
-EOF
+# ---------- 1. mwan3 nftables 版 ----------
+clone_pkg "mwan3-nft" "https://github.com/dl12345/mwan3" "openwrt-25.12" ""
 
-# ---- QModem：整个仓库作为 feed 拉取（多包子目录结构）----
-QMODEM_DIR="$PKG_DIR/qmodem-feed"
-if [ ! -d "$QMODEM_DIR/application/qmodem" ]; then
-  rm -rf "$QMODEM_DIR"
-  if git clone --depth 1 -b main https://github.com/FUjr/QModem.git "$QMODEM_DIR" >/dev/null 2>&1; then
-    echo "✅ qmodem feed -> $QMODEM_DIR"
-  else
-    echo "::warning::QModem 拉取失败，跳过"
-  fi
-else
-  echo "跳过 qmodem：已存在"
+# ---------- 2. luci-app-mwan3 (nft 版界面) ----------
+# 目录名带 -nft，luci.mk 会用目录名当包名 → luci-app-mwan3-nft
+clone_pkg "luci-app-mwan3-nft" "https://github.com/dl12345/luci-app-mwan3" "openwrt-25.12" ""
+
+# luci.mk 的相对路径在本树里算不到，改成绝对路径
+if [ -f "$PKG_DIR/luci-app-mwan3-nft/Makefile" ]; then
+  sed -i 's|^include \.\./\.\./luci\.mk|include $(TOPDIR)/feeds/luci/luci.mk|' \
+    "$PKG_DIR/luci-app-mwan3-nft/Makefile"
+  grep -q 'feeds/luci/luci.mk' "$PKG_DIR/luci-app-mwan3-nft/Makefile" \
+    && echo "✅ luci-app-mwan3-nft: luci.mk 路径已修正" \
+    || echo "::warning::luci-app-mwan3-nft: luci.mk 路径修正失败"
 fi
 
-echo "diy-part1.sh 完成（passwall / openclash 界面 + QModem feed）"
+# ---------- 3. nikki（mihomo 内核，多包仓库） ----------
+NIKKI_DIR="$PKG_DIR/nikki-feed"
+rm -rf "$NIKKI_DIR"
+if git clone --depth 1 https://github.com/nikkinikki-org/OpenWrt-nikki.git "$NIKKI_DIR" >/dev/null 2>&1; then
+  rm -rf "$NIKKI_DIR/.git"
+  echo "✅ nikki feed -> $NIKKI_DIR"
+else
+  echo "::warning::nikki 拉取失败"
+fi
+
+# ---------- 4. EasyTier（noweb 变体：core + cli，无 8.6MB web） ----------
+ET_DIR="$PKG_DIR/easytier-feed"
+rm -rf "$ET_DIR"
+mkdir -p "$ET_DIR"
+if git clone --depth 1 https://github.com/EasyTier/luci-app-easytier.git "$ET_DIR" >/dev/null 2>&1; then
+  rm -rf "$ET_DIR/.git"
+  echo "✅ easytier feed -> $ET_DIR（使用 easytier-noweb 子包）"
+else
+  echo "::warning::easytier 拉取失败"
+fi
+
+# ---------- 5. 自检：确认关键包源码都在 ----------
+echo "---- 关键包源码自检 ----"
+for p in mwan3-nft luci-app-mwan3-nft nikki-feed/nikki mihomo-meta easytier-feed/easytier-noweb; do
+  if [ -f "$PKG_DIR/$p/Makefile" ]; then
+    echo "OK   $p"
+  else
+    echo "::warning::缺少 $PKG_DIR/$p/Makefile"
+  fi
+done
+
+echo "================ diy-part1.sh 完成 ================"

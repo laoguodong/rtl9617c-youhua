@@ -17,14 +17,14 @@ on:
   workflow_dispatch:
     inputs:
       device:
-        description: "机型（all=全部4款）"
+        description: "机型（pt1500-h01=联通主路由目标机型）"
         required: true
-        default: all
+        default: pt1500-h01
         type: choice
         options:
+          - pt1500-h01
           - all
           - pt1500-h10
-          - pt1500-h01
           - pt1570-h10-cu
           - pt1570-r10
       ignore_cache:
@@ -243,7 +243,28 @@ jobs:
             ./scripts/feeds install -a -p qmodem-local
             echo "✅ QModem feed 已索引"
           else
-            echo "::warning::QModem 源码不存在，跳过索引"
+            echo "ℹ️ 未拉取 QModem（本项目不使用蜂窝模组），跳过"
+          fi
+
+      - name: Remove iptables mwan3 from feeds
+        run: |
+          set -euo pipefail
+          cd "$CACHE_ROOT"
+          # mwan3 包名在 nft 版与 iptables 版中相同，老版必须彻底移出，
+          # 否则可能与 package/custom/mwan3-nft 抢同一个包名，静默编成 iptables 版。
+          removed=0
+          for d in feeds/packages/net/mwan3 feeds/luci/applications/luci-app-mwan3; do
+            if [ -d "$d" ]; then rm -rf "$d"; echo "已移除老 iptables 版：$d"; removed=1; fi
+          done
+          for l in package/feeds/packages/mwan3 package/feeds/luci/luci-app-mwan3; do
+            [ -e "$l" ] && { rm -f "$l"; echo "已清理软链：$l"; removed=1; }
+          done
+          echo "清理项数: $removed"
+          if find package/feeds -maxdepth 3 -name 'mwan3*' 2>/dev/null | grep -q .; then
+            echo "::warning::package/feeds 下仍有 mwan3 残留："
+            find package/feeds -maxdepth 3 -name 'mwan3*' 2>/dev/null || true
+          else
+            echo "✅ package/feeds 下已无 mwan3 残留"
           fi
 
       - name: Pull plugins (diy-part1.sh)

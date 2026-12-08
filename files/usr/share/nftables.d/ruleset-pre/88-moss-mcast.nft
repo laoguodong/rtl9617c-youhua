@@ -1,0 +1,10 @@
+table bridge moss_mcast
+delete table bridge moss_mcast
+
+table bridge moss_mcast {
+    chain drop_orin_mcast {
+        type filter hook prerouting priority -300; policy accept;
+        ether saddr { 02:80:5e:1f:00:08, 02:80:5e:1f:00:09 } ether daddr and ff:ff:ff:00:00:00 == 01:00:5e:00:00:00 counter drop
+        ether saddr { 02:80:5e:1f:00:08, 02:80:5e:1f:00:09 } ether daddr and ff:ff:00:00:00:00 == 33:33:00:00:00:00 counter drop
+    }
+}
